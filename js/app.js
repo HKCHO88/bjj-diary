@@ -371,20 +371,26 @@
   // ====================================================================
   // 기술 상세
   // ====================================================================
+  let detailTab = '3d';
   function viewTechDetail() {
     const t = S.getTechnique(route.id);
     if (!t) return '<div class="empty">기술을 찾을 수 없어요.</div>';
     const sessions = S.state.sessions.filter(s => (s.techniqueIds || []).includes(t.id));
     const hist = t.review.history || [];
     const RL = { again: '다시', hard: '어려움', good: '좋음', easy: '쉬움' };
-    onMount(() => mountViewer(document, 'v-main', t.anim || BJJ3D.CATEGORY_DEFAULT[t.category]));
+    if (detailTab === '3d') onMount(() => mountViewer(document, 'v-main', t.anim || BJJ3D.CATEGORY_DEFAULT[t.category]));
+    else onMount(() => mountClips(t));
+    onMount(() => { Videos.listByTech(t.id).then(l => { const c = $('#vid-count'); if (c) c.textContent = l.length ? l.length : ''; }).catch(() => {}); });
     return `
       <button class="btn sm" data-act="back">← 목록</button>
       <h2 style="margin-top:14px">${esc(t.name)}</h2>
       <div class="row wrap" style="margin-bottom:12px">${catBadge(t.category)} ${t.position ? `<span class="chip">${esc(t.position)}</span>` : ''} ${stars(t.mastery)}</div>
-      <div class="card">${viewerHTML('v-main')}</div>
-      <div class="card"><h3 style="margin-top:0">🥋 상세 움직임</h3>
-        ${(t.steps || []).length ? `<ol class="steps">${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<div class="muted">아직 단계가 없어요. 수정에서 추가해 보세요.</div>'}</div>
+      <div class="seg" style="margin-bottom:10px">
+        <button data-act="dtab" data-v="3d" class="${detailTab === '3d' ? 'on' : ''}">🧍 3D</button>
+        <button data-act="dtab" data-v="video" class="${detailTab === 'video' ? 'on' : ''}">🎬 내 영상 <span id="vid-count" class="count"></span></button>
+      </div>
+      <div class="card">${detailTab === '3d' ? viewerHTML('v-main') : clipsHTML()}</div>
+      <div class="card"><h3 style="margin-top:0">🥋 상세 움직임</h3><div id="steps-box">${stepsHTML(t)}</div></div>
       ${t.keyPoints ? `<div class="card"><h3 style="margin-top:0">💡 꼭 기억할 것</h3><div class="pre">${esc(t.keyPoints)}</div></div>` : ''}
       ${t.mistakes ? `<div class="card"><h3 style="margin-top:0">⚠️ 자주 하는 실수</h3><div class="pre">${esc(t.mistakes)}</div></div>` : ''}
       ${t.video ? `<div class="card"><h3 style="margin-top:0">🎬 참고 영상</h3><a href="${esc(t.video)}" target="_blank" rel="noopener">${esc(t.video)}</a></div>` : ''}
@@ -405,7 +411,227 @@
   }
   actions.back = () => go('tech');
   actions.editTech = d => openTechForm(S.getTechnique(d.id));
-  actions.delTech = d => { if (confirm('이 기술을 삭제할까요? 일기에 연결된 기록에서도 빠져요.')) { S.deleteTechnique(d.id); go('tech'); } };
+  actions.delTech = d => {
+    if (!confirm('이 기술을 삭제할까요? 일기에 연결된 기록과 이 기술의 영상도 함께 지워져요.')) return;
+    S.deleteTechnique(d.id); Videos.removeByTech(d.id).catch(() => {}); go('tech');
+  };
+  actions.dtab = d => { detailTab = d.v; route.jump = null; render(); };
+
+  // ---------- 상세 움직임 + 영상 시점 ----------
+  const fmtSec = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  function stepsHTML(t) {
+    const marks = t.stepMarks || {};
+    if (!(t.steps || []).length) return '<div class="muted">아직 단계가 없어요. 수정에서 추가해 보세요.</div>';
+    return `<ol class="steps">${t.steps.map((x, i) => `<li>${esc(x)}${marks[i]
+      ? ` <button class="mark" data-act="jumpMark" data-i="${i}">▶ ${fmtSec(marks[i].s ?? marks[i].t)}</button>` : ''}</li>`).join('')}</ol>`;
+  }
+  actions.jumpMark = d => {
+    const t = S.getTechnique(route.id), m = t && (t.stepMarks || {})[d.i];
+    if (!m) return;
+    if (detailTab === 'video' && clipCtl) { clipCtl.jump(m.videoId, m.t); clipCtl.scrollIntoView(); return; }
+    detailTab = 'video'; route.jump = m; render();
+  };
+
+  // ---------- 내 영상 ----------
+  let clipCtl = null;
+  function clipsHTML() {
+    return `<div id="clips">
+      <div class="clip-stage" id="clip-stage"><video id="clip-video" muted playsinline webkit-playsinline autoplay></video>
+        <div class="clip-empty" id="clip-empty">불러오는 중…</div></div>
+      <div class="chips" id="clip-list" style="margin-top:10px"></div>
+      <div class="viewer-opts">
+        <div class="seg" id="clip-speed"><button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button></div>
+        <button class="btn sm" id="clip-mirror">↔ 좌우 반전</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary grow" id="clip-add">＋ 영상 추가</button>
+        <button class="btn danger sm" id="clip-del" hidden>이 영상 삭제</button>
+      </div>
+      <div id="clip-marks"></div>
+      <p class="muted small" style="margin-bottom:0">최대 ${Videos.MAX_SEC}초 구간을 잘라 작고 소리 없는 영상으로 이 기기에 저장해요.</p>
+    </div>`;
+  }
+  function mountClips(t) {
+    const video = $('#clip-video'), empty = $('#clip-empty');
+    if (!video) return;
+    let clips = [], cur = null, url = null, mirror = false, speed = 1, alive = true;
+
+    const range = () => ({ s: cur.clipStart || 0, e: (cur.clipStart || 0) + cur.duration });
+    // 원본 구간 저장(변환 불가 기기)도 같은 방식으로 반복되도록 직접 구간 반복
+    const onTime = () => {
+      if (!cur) return;
+      const r = range();
+      if (video.currentTime >= r.e - 0.02 || video.currentTime < r.s - 0.3) { video.currentTime = r.s; video.play().catch(() => {}); }
+    };
+    video.addEventListener('timeupdate', onTime);
+    video.addEventListener('ended', () => { if (cur) { video.currentTime = range().s; video.play().catch(() => {}); } });
+
+    function select(id, at) {
+      cur = clips.find(c => c.id === id) || clips[0] || null;
+      if (url) { URL.revokeObjectURL(url); url = null; }
+      empty.hidden = !!cur;
+      video.hidden = !cur;
+      $('#clip-del').hidden = !cur;
+      if (!cur) {
+        empty.innerHTML = '아직 영상이 없어요.<br><span class="small">아래 "＋ 영상 추가"로 연습 영상을 올려 보세요.</span>';
+        video.removeAttribute('src'); renderList(); renderMarks(); return;
+      }
+      url = URL.createObjectURL(cur.blob);
+      video.src = url;
+      video.playbackRate = speed * (cur.rate || 1);
+      video.onloadedmetadata = async () => {
+        await Videos.fixDuration(video);
+        video.currentTime = (cur.clipStart || 0) + (at || 0);
+        video.playbackRate = speed * (cur.rate || 1);
+        video.play().catch(() => {});
+      };
+      renderList(); renderMarks();
+    }
+    function renderList() {
+      $('#clip-list').innerHTML = clips.map((c, i) => `<span class="chip ${cur && c.id === cur.id ? 'on' : ''}" data-clip="${c.id}">
+        🎬 ${i + 1} · ${(c.duration / (c.rate || 1)).toFixed(1)}초 <span class="muted">${new Date(c.createdAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span></span>`).join('');
+    }
+    function renderMarks() {
+      const box = $('#clip-marks');
+      if (!cur || !(t.steps || []).length) { box.innerHTML = ''; return; }
+      const marks = t.stepMarks || {};
+      box.innerHTML = `<h3>⏱ 단계에 영상 시점 연결</h3><p class="muted small" style="margin-top:0">원하는 장면에서 멈추고 "지금 시점"을 누르면 그 단계와 연결돼요.</p>` +
+        t.steps.map((s, i) => {
+          const m = marks[i];
+          const here = m && m.videoId === cur.id;
+          return `<div class="mark-row"><span class="grow">${i + 1}. ${esc(s)}</span>
+            ${m ? `<button class="mark" data-jump="${i}">▶ ${fmtSec(m.s ?? m.t)}${here ? '' : ' (다른 영상)'}</button><button class="btn sm" data-unmark="${i}">✕</button>` : ''}
+            <button class="btn sm" data-mark="${i}">지금 시점</button></div>`;
+        }).join('');
+    }
+    function saveMarks(marks) {
+      S.saveTechnique({ id: t.id, stepMarks: marks });
+      Object.assign(t, S.getTechnique(t.id));
+      $('#steps-box').innerHTML = stepsHTML(t);
+      renderMarks();
+    }
+    function jump(videoId, at) {
+      if (!cur || cur.id !== videoId) return select(videoId, at);
+      video.currentTime = (cur.clipStart || 0) + at; video.play().catch(() => {});
+    }
+
+    $('#clip-list').onclick = e => { const c = e.target.closest('[data-clip]'); if (c) select(c.dataset.clip); };
+    $('#clip-speed').onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      speed = Number(b.dataset.v); if (cur) video.playbackRate = speed * (cur.rate || 1);
+      $$('#clip-speed button').forEach(x => x.classList.toggle('on', x === b));
+    };
+    $('#clip-mirror').onclick = e => { mirror = !mirror; video.classList.toggle('mirror', mirror); e.target.classList.toggle('primary', mirror); };
+    $('#clip-add').onclick = () => pickVideo(t, id => refresh(id));
+    $('#clip-del').onclick = async () => {
+      if (!cur || !confirm('이 영상을 삭제할까요?')) return;
+      const id = cur.id;
+      await Videos.remove(id);
+      const marks = Object.assign({}, t.stepMarks || {});
+      Object.keys(marks).forEach(k => { if (marks[k].videoId === id) delete marks[k]; });
+      saveMarks(marks);
+      refresh();
+    };
+    $('#clip-marks').onclick = e => {
+      const b = e.target.closest('button'); if (!b || !cur) return;
+      const marks = Object.assign({}, t.stepMarks || {});
+      if (b.dataset.mark !== undefined) {
+        const ft = Math.max(0, video.currentTime - (cur.clipStart || 0));
+        marks[b.dataset.mark] = { videoId: cur.id, t: +ft.toFixed(2), s: +(ft / (cur.rate || 1)).toFixed(2) };
+        saveMarks(marks); toast(`${Number(b.dataset.mark) + 1}단계에 ${fmtSec(marks[b.dataset.mark].s)} 연결`);
+      } else if (b.dataset.unmark !== undefined) { delete marks[b.dataset.unmark]; saveMarks(marks); }
+      else if (b.dataset.jump !== undefined) { const m = marks[b.dataset.jump]; jump(m.videoId, m.t); }
+    };
+
+    async function refresh(selectId) {
+      try { clips = await Videos.listByTech(t.id); } catch (e) { empty.textContent = '영상 저장소를 열 수 없어요: ' + e.message; return; }
+      if (!alive) return;
+      const c = $('#vid-count'); if (c) c.textContent = clips.length || '';
+      const j = route.jump; route.jump = null;
+      if (j && clips.some(x => x.id === j.videoId)) select(j.videoId, j.t);
+      else select(selectId || (cur && clips.some(x => x.id === cur.id) ? cur.id : clips[0] && clips[0].id));
+    }
+    clipCtl = { jump, scrollIntoView: () => $('#clip-stage').scrollIntoView({ behavior: 'smooth', block: 'center' }) };
+    refresh();
+    return () => { alive = false; clipCtl = null; video.pause(); video.removeAttribute('src'); video.load(); if (url) URL.revokeObjectURL(url); };
+  }
+
+  // 영상 고르기 → 구간 선택 → 변환 → 저장
+  function pickVideo(t, done) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'video/*';
+    inp.onchange = () => { const f = inp.files[0]; if (f) openClipEditor(t, f, done); };
+    inp.click();
+  }
+  async function openClipEditor(t, file, done) {
+    const srcUrl = URL.createObjectURL(file);
+    let v;
+    try { v = await Videos.loadVideo(srcUrl); } catch (e) { URL.revokeObjectURL(srcUrl); return alert(e.message); }
+    const dur = v.duration;
+    const maxLen = Math.min(Videos.MAX_SEC, dur);
+    const canEncode = !!Videos.recorderMime();
+    let start = 0, len = maxLen, abort = null, wake = null;
+
+    openModal('영상 구간 자르기', `
+      <div class="clip-stage" id="ed-stage"></div>
+      <div class="field" style="margin-top:12px"><label>시작 <b id="ed-start-l"></b></label>
+        <input type="range" id="ed-start" min="0" max="${Math.max(0, dur - 0.5).toFixed(2)}" step="0.05" value="0"></div>
+      <div class="field"><label>길이 <b id="ed-len-l"></b> (최대 ${Videos.MAX_SEC}초)</label>
+        <input type="range" id="ed-len" min="0.5" max="${maxLen.toFixed(2)}" step="0.05" value="${maxLen.toFixed(2)}"></div>
+      <div class="field"><label>메모 (선택)</label><input id="ed-title" placeholder="예: 오른쪽 암바 드릴"></div>
+      ${canEncode ? '' : '<p class="small" style="color:var(--warn)">이 기기는 영상 변환을 지원하지 않아 원본을 그대로 저장하고 고른 구간만 반복 재생해요 (용량이 커요).</p>'}
+      <div class="progress" id="ed-prog" hidden><i style="width:0%"></i></div>
+      <p class="muted small" id="ed-msg">원본 ${v.videoWidth}×${v.videoHeight} · ${dur.toFixed(1)}초 · ${(file.size / 1048576).toFixed(1)}MB</p>
+      <div class="grid2"><button class="btn" id="ed-preview">▶ 구간 미리보기</button><button class="btn primary" id="ed-save">✂️ 자르고 저장</button></div>`,
+    root => {
+      v.className = 'ed-video';
+      $('#ed-stage', root).appendChild(v);
+      const lbl = () => {
+        $('#ed-start-l', root).textContent = fmtSec(start);
+        $('#ed-len-l', root).textContent = `${len.toFixed(1)}초 (${fmtSec(start)} ~ ${fmtSec(Math.min(dur, start + len))})`;
+      };
+      const clampLen = () => { len = Math.min(len, Math.min(Videos.MAX_SEC, dur - start)); $('#ed-len', root).value = len; };
+      lbl(); v.currentTime = 0.01;
+      let previewing = false;
+      const stopPreview = () => { previewing = false; v.pause(); $('#ed-preview', root).textContent = '▶ 구간 미리보기'; };
+      v.addEventListener('timeupdate', () => { if (previewing && v.currentTime >= start + len) { v.currentTime = start; } });
+      $('#ed-start', root).oninput = e => { start = Number(e.target.value); clampLen(); lbl(); stopPreview(); v.currentTime = start; };
+      $('#ed-len', root).oninput = e => { len = Math.max(0.5, Math.min(Number(e.target.value), dur - start)); lbl(); stopPreview(); v.currentTime = Math.min(dur, start + len); };
+      $('#ed-preview', root).onclick = e => {
+        if (previewing) return stopPreview();
+        previewing = true; v.currentTime = start; v.play().catch(() => {}); e.target.textContent = '⏸ 멈춤';
+      };
+      $('#ed-save', root).onclick = async () => {
+        stopPreview();
+        const btns = $$('#ed-save, #ed-preview, #ed-start, #ed-len', root);
+        btns.forEach(b => b.disabled = true);
+        const prog = $('#ed-prog', root), msg = $('#ed-msg', root);
+        try {
+          let data;
+          if (canEncode) {
+            prog.hidden = false;
+            msg.textContent = '변환 중… 화면을 켜 둔 채로 기다려 주세요.';
+            try { wake = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { /* 지원 안 함 */ }
+            abort = new AbortController();
+            data = await Videos.transcode(v, start, len, { signal: abort.signal, onProgress: p => { $('i', prog).style.width = Math.round(p * 100) + '%'; } });
+          } else {
+            data = Videos.rawClip(file, start, len, v);
+          }
+          const clip = await Videos.addClip(t.id, data, $('#ed-title', root).value.trim());
+          abort = null;
+          closeModal();
+          toast(`저장했어요 · ${(data.blob.size / 1048576).toFixed(1)}MB`);
+          done && done(clip.id);
+        } catch (e) {
+          if (abort) msg.textContent = '실패: ' + e.message;
+          prog.hidden = true; btns.forEach(b => b.disabled = false);
+        } finally {
+          if (wake) { wake.release().catch(() => {}); wake = null; }
+        }
+      };
+      return () => { if (abort) abort.abort(); v.pause(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(srcUrl); };
+    });
+  }
   actions.reviewOne = d => go('review', { queue: [d.id], i: 0, revealed: false });
 
   function openTechForm(t) {
@@ -438,8 +664,12 @@
       $('#t-save', root).onclick = () => {
         const name = $('#t-name', root).value.trim();
         if (!name) return alert('기술 이름을 입력해 주세요.');
+        const steps = $('#t-steps', root).value.split('\n').map(x => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+        // 단계 문장이 그대로 남아 있으면 영상 시점 연결도 따라가게 (순서가 바뀌어도 유지)
+        const oldMarks = t.stepMarks || {}, stepMarks = {};
+        Object.keys(oldMarks).forEach(i => { const n = steps.indexOf((t.steps || [])[i]); if (n >= 0) stepMarks[n] = oldMarks[i]; });
         const saved = S.saveTechnique({ id: t.id, name, category: $('#t-cat', root).value, position: $('#t-pos', root).value.trim(),
-          steps: $('#t-steps', root).value.split('\n').map(x => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean),
+          steps, stepMarks,
           keyPoints: $('#t-key', root).value.trim(), mistakes: $('#t-mis', root).value.trim(), video: $('#t-video', root).value.trim(),
           anim: $('#t-anim', root).value, mastery: Number($('#t-mas', root).value), learnedDate: $('#t-date', root).value || S.today() });
         closeModal(); toast('저장했어요'); go('techDetail', { id: saved.id });
@@ -571,8 +801,10 @@
 
       <h2>데이터</h2>
       <div class="card">
-        <p class="muted small" style="margin-top:0">기록은 이 기기의 브라우저에만 저장돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 꼭 백업하세요.</p>
-        <div class="grid2"><button class="btn" data-act="exportData">⬇️ 백업 저장</button><button class="btn" data-act="importData">⬆️ 백업 불러오기</button></div>
+        <p class="muted small" style="margin-top:0">기록과 영상은 이 기기에만 저장돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 꼭 백업하세요.</p>
+        <div class="grid2"><button class="btn" data-act="exportData">⬇️ 기록만 백업</button><button class="btn" data-act="exportFull">🎬 영상 포함 백업</button></div>
+        <div style="height:8px"></div>
+        <div class="grid2"><button class="btn" data-act="importData">⬆️ 백업 불러오기</button><button class="btn" data-act="diagnose">🩺 기기 점검</button></div>
         <div style="height:8px"></div>
         <div class="grid2"><button class="btn" data-act="sample">샘플 데이터</button><button class="btn danger" data-act="resetData">전체 초기화</button></div>
       </div>`;
@@ -705,24 +937,62 @@
   };
 
   // ---------- 백업 ----------
-  actions.exportData = () => {
-    const blob = new Blob([S.exportJSON()], { type: 'application/json' });
+  // 아이폰(특히 홈 화면 앱)에서는 다운로드 링크가 잘 안 되므로 공유 시트("파일에 저장")를 우선 사용
+  async function saveFile(blob, name) {
+    const file = new File([blob], name, { type: blob.type });
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = `bjj-diary-${S.today()}.json`;
+    a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  actions.exportData = () => saveFile(new Blob([S.exportJSON()], { type: 'application/json' }), `bjj-diary-${S.today()}.json`);
+  actions.exportFull = async () => {
+    try {
+      const list = await Videos.all();
+      const size = list.reduce((a, v) => a + v.blob.size, 0);
+      if (size > 150 * 1048576 && !confirm(`영상이 ${(size / 1048576).toFixed(0)}MB라 백업 파일이 커요 (약 ${(size * 1.37 / 1048576).toFixed(0)}MB). 계속할까요?`)) return;
+      toast('백업 파일 만드는 중…');
+      const payload = JSON.stringify({ format: 'bjj-diary-full', version: 1, exportedAt: new Date().toISOString(),
+        state: S.state, videos: await Videos.exportAll() });
+      await saveFile(new Blob([payload], { type: 'application/json' }), `bjj-diary-full-${S.today()}.json`);
+    } catch (e) { alert('백업 실패: ' + e.message); }
   };
   actions.importData = () => {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
     inp.onchange = async () => {
       const f = inp.files[0]; if (!f) return;
-      if (!confirm('지금 기록을 백업 파일 내용으로 바꿀까요?')) return;
-      try { S.importJSON(await f.text()); toast('불러왔어요'); go('home'); } catch (e) { alert('불러오기 실패: ' + e.message); }
+      try {
+        const data = JSON.parse(await f.text());
+        if (data.format === 'bjj-diary-full') {
+          if (!confirm(`영상 포함 백업이에요 (영상 ${data.videos.length}개). 지금 기록과 영상을 모두 이 백업으로 바꿀까요?`)) return;
+          S.importJSON(JSON.stringify(data.state));
+          await Videos.importAll(data.videos);
+        } else {
+          if (!confirm('기록만 있는 백업이에요. 지금 기록을 이 백업으로 바꿀까요? (이 기기의 영상은 그대로 둬요)')) return;
+          S.importJSON(JSON.stringify(data));
+        }
+        toast('불러왔어요'); go('home');
+      } catch (e) { alert('불러오기 실패: ' + e.message); }
     };
     inp.click();
   };
-  actions.resetData = () => {
-    if (confirm('모든 기록을 지울까요? 되돌릴 수 없어요.') && confirm('정말 삭제할까요? 백업을 먼저 해 두는 걸 추천해요.')) { S.reset(); go('home'); }
+  actions.resetData = async () => {
+    if (confirm('모든 기록과 영상을 지울까요? 되돌릴 수 없어요.') && confirm('정말 삭제할까요? 백업을 먼저 해 두는 걸 추천해요.')) {
+      S.reset(); await Videos.clear().catch(() => {}); go('home');
+    }
+  };
+  actions.diagnose = async () => {
+    openModal('기기 점검', '<div class="empty">확인 중…</div>');
+    const rows = await Videos.diagnose();
+    if ($('#modal').hidden) return;
+    $('#sheet').innerHTML = `<div class="sheet-head"><b>기기 점검</b><button class="x" data-act="closeModal">✕</button></div>
+      <div class="card" style="padding:4px 14px">${rows.map(([k, v, ok]) => `<div class="check-item" style="cursor:default">
+        <span class="grow">${esc(k)}</span><span class="small" style="color:${ok ? 'var(--good)' : 'var(--warn)'}">${esc(v)}</span></div>`).join('')}</div>
+      <p class="muted small">아이폰은 홈 화면에 추가한 앱으로 쓰면 저장 공간이 더 안정적이에요. 홈 화면 앱과 Safari 탭은 저장소가 서로 달라서, 한쪽에 저장한 기록·영상은 다른 쪽에 보이지 않아요.</p>`;
   };
 
   render();
