@@ -1,0 +1,14 @@
+{
+  "name": "주짓수 기술일기",
+  "short_name": "주짓수 일기",
+  "description": "배운 기술, 출석, 일기, 벨트, 능력치를 기록하는 주짓수 노트",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#11151f",
+  "theme_color": "#11151f",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

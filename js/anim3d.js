@@ -20,13 +20,13 @@ const BJJ3D = (() => {
     lf: [x + 0.15 * f, 0, z + 0.12 * f], rf: [x - 0.15 * f, 0, z - 0.12 * f] });
 
   const PRESETS = {
-    standing: { name: '기본 대치 (스탠딩)', cam: [3.3, 1.9, 0.6], target: [0, 0.7, 0], keys: [
+    standing: { name: '기본 대치 (스탠딩)', keys: [
       { t: 0, cap: '서로 마주 선 자세', A: stand(0.7, -1), B: stand(-0.7, 1) },
       { t: 1.5, cap: '그립 싸움', A: { ...stand(0.5, -1), lh: [-0.18, 1.3, -0.1], rh: [0.15, 1.05, -0.2] },
         B: { ...stand(-0.5, 1), lh: [0.18, 1.3, 0.1], rh: [-0.15, 1.05, 0.2] } },
     ]},
 
-    armbar: { name: '가드에서 암바', cam: [2.6, 1.6, -1.7], keys: [
+    armbar: { name: '가드에서 암바', keys: [
       { t: 0, cap: '클로즈드 가드: 상대 소매/손목 컨트롤', A: GUARD_A, B: GUARD_B },
       { t: 1.5, cap: '자세를 무너뜨리고 한쪽 발을 상대 골반에', A: { ...GUARD_A,
           lh: [0.15, 0.32, -0.15], rh: [0.05, 0.3, -0.15],
@@ -85,7 +85,7 @@ const BJJ3D = (() => {
           lh: [0.3, 0.4, -0.3], rh: [-0.3, 0.3, -0.1], lf: [0.15, 0.04, 0.85], rf: [-0.15, 0.04, 0.85] } },
     ]},
 
-    rnc: { name: '리어 네이키드 초크', cam: [2.6, 1.5, -1.7], keys: [
+    rnc: { name: '리어 네이키드 초크', keys: [
       { t: 0, cap: '백 컨트롤: 씨트벨트 그립과 양발 훅',
         A: { p: [0, 0.13, 0.3], up: [0.15, 1, 0.15], fwd: [0, -0.15, -1],
           lh: [0.1, 0.35, -0.05], rh: [-0.15, 0.45, -0.05], lf: [-0.18, 0.12, -0.3], rf: [0.18, 0.12, -0.3],
@@ -123,7 +123,7 @@ const BJJ3D = (() => {
       ];
     })() },
 
-    doubleleg: { name: '더블렉 테이크다운', cam: [3.3, 1.9, 0.6], target: [0, 0.6, -0.1], keys: [
+    doubleleg: { name: '더블렉 테이크다운', keys: [
       { t: 0, cap: '스탠스에서 거리 재기', A: stand(0.7, -1), B: stand(-0.7, 1) },
       { t: 1.2, cap: '레벨 체인지 & 깊은 페네트레이션 스텝',
         A: { p: [0, 0.6, 0.35], up: [0, 1, -0.6], fwd: [0, -0.6, -1],
@@ -153,6 +153,19 @@ const BJJ3D = (() => {
     });
   });
 
+  // 기술마다 두 사람의 겹침이 가장 적게 보이는 카메라 위치/바라보는 점
+  // (전체 동작을 샘플링해 15° 간격 · 4가지 높이로 화면상 겹침을 계산한 결과. 혼자 하는 드릴·스탠딩은 옆모습)
+  const CAMERAS = {
+    standing: [[3.0, 1.9, 1.2], [0, 0.8, 0]],
+    armbar: [[-2.54, 1.29, -0.59], [0.01, 0.33, 0.09]],
+    scissor: [[-1.66, 1.41, 2.58], [-0.26, 0.39, 0.15]],
+    kneeslice: [[-1.27, 3.07, -2.27], [0.1, 0.33, 0.11]],
+    rnc: [[1.37, 2.34, 1.33], [0, 0.4, -0.04]],
+    shrimp: [[2.6, 1.6, 0.3], [0, 0.18, -0.04]],
+    doubleleg: [[-3.07, 1.80, 0.38], [0.02, 0.63, -0.44]],
+  };
+  Object.entries(CAMERAS).forEach(([id, [cam, target]]) => Object.assign(PRESETS[id], { cam, target }));
+
   // 카테고리별 기본 추천 애니메이션
   const CATEGORY_DEFAULT = { guard: 'armbar', pass: 'kneeslice', sub: 'armbar', sweep: 'scissor',
     takedown: 'doubleleg', escape: 'shrimp', control: 'kneeslice', drill: 'shrimp' };
@@ -161,6 +174,7 @@ const BJJ3D = (() => {
   const V = a => new THREE.Vector3(a[0], a[1], a[2]);
   const lerpArr = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
   const smooth = t => t * t * (3 - 2 * t);
+  const clamp01 = x => Math.max(0, Math.min(1, x));
 
   function fill(p) {
     return Object.assign({ eh: DEF_EH, kh: DEF_KH }, p);
@@ -218,55 +232,186 @@ const BJJ3D = (() => {
       kneeL: legL.joint, footL: legL.end, kneeR: legR.joint, footR: legR.end };
   }
 
+  // ---------- 몸 부위 (충돌용 캡슐) ----------
+  // [시작 관절, 끝 관절, 반지름, 팔다리 이름(없으면 몸통)]
+  const SEGS = [
+    ['p', 'neck', 0.13, null], ['shL', 'shR', 0.075, null], ['hipL', 'hipR', 0.1, null], ['head', 'head', 0.11, null],
+    ['shL', 'elbL', 0.058, 'lh'], ['elbL', 'handL', 0.048, 'lh'],
+    ['shR', 'elbR', 0.058, 'rh'], ['elbR', 'handR', 0.048, 'rh'],
+    ['hipL', 'kneeL', 0.08, 'lf'], ['kneeL', 'footL', 0.062, 'lf'],
+    ['hipR', 'kneeR', 0.08, 'rf'], ['kneeR', 'footR', 0.062, 'rf'],
+  ];
+  const JOINT_R = { p: 0.13, neck: 0.13, head: 0.11, shL: 0.075, shR: 0.075, hipL: 0.1, hipR: 0.1,
+    elbL: 0.058, elbR: 0.058, handL: 0.055, handR: 0.055, kneeL: 0.08, kneeR: 0.08, footL: 0.065, footR: 0.065 };
+  const ROOTS = ['p', 'neck', 'head', 'shL', 'shR', 'hipL', 'hipR'];
+  const LIMBS = [
+    ['shL', 'elbL', 'handL', L.upper, L.fore], ['shR', 'elbR', 'handR', L.upper, L.fore],
+    ['hipL', 'kneeL', 'footL', L.thigh, L.shin], ['hipR', 'kneeR', 'footR', L.thigh, L.shin],
+  ];
+  const LIMB_NAMES = { lh: '왼팔', rh: '오른팔', lf: '왼다리', rf: '오른다리' };
+
+  // 두 선분 사이 가장 가까운 점 (Ericson, Real-Time Collision Detection 5.1.9)
+  function closestSegSeg(p1, q1, p2, q2) {
+    const d1 = q1.clone().sub(p1), d2 = q2.clone().sub(p2), r = p1.clone().sub(p2);
+    const a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r);
+    let s, t;
+    if (a <= 1e-8 && e <= 1e-8) { s = t = 0; }
+    else if (a <= 1e-8) { s = 0; t = clamp01(f / e); }
+    else {
+      const c = d1.dot(r);
+      if (e <= 1e-8) { t = 0; s = clamp01(-c / a); }
+      else {
+        const b = d1.dot(d2), den = a * e - b * b;
+        s = den > 1e-10 ? clamp01((b * f - c * e) / den) : 0;
+        t = (b * s + f) / e;
+        if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+      }
+    }
+    return { s, t, c1: p1.clone().addScaledVector(d1, s), c2: p2.clone().addScaledVector(d2, t) };
+  }
+
+  // 두 사람의 겹친 부위를 밀어내고, 팔다리 길이는 IK로 다시 맞춘다.
+  // 몸통은 무겁게(덜 밀림), 팔다리는 가볍게(잘 밀림) 처리. 바닥 아래로도 내려가지 않게 한다.
+  function resolveContacts(jA, jB, iters = 14) {
+    const people = [jA, jB].filter(Boolean);
+    for (let it = 0; it < iters; it++) {
+      const disp = people.map(() => ({}));
+      const push = (d, k, v, w) => { (d[k] = d[k] || new THREE.Vector3()).addScaledVector(v, w); };
+      let any = false;
+      if (jA && jB) {
+        for (const sa of SEGS) for (const sb of SEGS) {
+          const r = closestSegSeg(jA[sa[0]], jA[sa[1]], jB[sb[0]], jB[sb[1]]);
+          const dist = r.c1.distanceTo(r.c2);
+          const pen = sa[2] + sb[2] - dist;
+          if (pen <= 0.002) continue;
+          any = true;
+          const n = dist > 1e-5 ? r.c1.clone().sub(r.c2).divideScalar(dist) : new THREE.Vector3(0, 1, 0);
+          const mA = sa[3] ? 1 : 0.3, mB = sb[3] ? 1 : 0.3;
+          const wA = 1.3 * pen * mA / (mA + mB), wB = 1.3 * pen * mB / (mA + mB);
+          push(disp[0], sa[0], n, wA * (1 - r.s)); push(disp[0], sa[1], n, wA * r.s);
+          push(disp[1], sb[0], n, -wB * (1 - r.t)); push(disp[1], sb[1], n, -wB * r.t);
+        }
+      }
+      // 바닥
+      people.forEach((j, i) => Object.keys(JOINT_R).forEach(k => {
+        const under = JOINT_R[k] - j[k].y;
+        if (under > 0.002) { any = true; push(disp[i], k, new THREE.Vector3(0, 1, 0), under); }
+      }));
+      if (!any) break;
+      people.forEach((j, i) => applyDisp(j, disp[i]));
+    }
+  }
+  function applyDisp(j, d) {
+    // 몸통은 한 덩어리로 평균 이동
+    const move = new THREE.Vector3(); let n = 0;
+    ROOTS.forEach(k => { if (d[k]) { move.add(d[k]); n++; } });
+    if (n) { move.divideScalar(n); ROOTS.forEach(k => j[k].add(move)); }
+    // 팔다리: 끝점과 중간 관절을 옮긴 뒤 길이를 유지하도록 IK로 재계산
+    LIMBS.forEach(([root, mid, end, l1, l2]) => {
+      const e = j[end].clone(); if (d[end]) e.add(d[end]);
+      const m = j[mid].clone(); if (d[mid]) m.add(d[mid]);
+      const hint = m.clone().sub(j[root].clone().add(e).multiplyScalar(0.5));
+      const r = ik(j[root], e, l1, l2, hint);
+      j[mid] = r.joint; j[end] = r.end;
+    });
+  }
+
+  // 키프레임 구간마다 "내"가 크게 움직이는 팔다리를 자동으로 찾는다 (key.hi 로 직접 지정도 가능)
+  function computeHighlights(preset) {
+    const keys = preset.keys;
+    return keys.map((k, i) => {
+      const nxt = keys[i + 1] || k, src = nxt === k ? keys[i - 1] || k : k;
+      if (nxt.hi || (nxt === k && k.hi)) return new Set(nxt.hi || k.hi);
+      const a = src.A, b = nxt === k ? k.A : nxt.A;
+      const rel = (pose, e) => pose[e].map((x, n) => x - pose.p[n]);
+      const moves = ['lh', 'rh', 'lf', 'rf'].map(e => {
+        const ra = rel(a, e), rb = rel(b, e);
+        return [e, Math.hypot(rb[0] - ra[0], rb[1] - ra[1], rb[2] - ra[2])];
+      }).sort((x, y) => y[1] - x[1]);
+      const out = new Set();
+      if (moves[0][1] >= 0.15) out.add(moves[0][0]);
+      moves.slice(1).forEach(([e, m]) => { if (m >= 0.3 && m >= moves[0][1] * 0.6 && out.size < 2) out.add(e); });
+      return out;
+    });
+  }
+  PRESETS.shrimp.keys.forEach(k => { k.hi = ['lf', 'rf']; }); // 새우빼기는 다리로 미는 동작이 핵심
+  Object.values(PRESETS).forEach(p => { p.hi = computeHighlights(p); });
+
+  // 특정 시간의 두 사람 관절 위치 (충돌 처리 포함)
+  function sampleJoints(preset, time) {
+    const keys = preset.keys;
+    let k = 0;
+    while (k < keys.length - 1 && keys[k + 1].t <= time) k++;
+    const a = keys[k], b = keys[Math.min(k + 1, keys.length - 1)];
+    const u = b === a ? 0 : smooth(Math.min(1, (time - a.t) / (b.t - a.t)));
+    const jA = solve(lerpPose(a.A, b.A, u));
+    const jB = preset.solo ? null : solve(lerpPose(a.B, b.B, u));
+    resolveContacts(jA, jB);
+    return { jA, jB, k };
+  }
+  const duration = preset => preset.keys[preset.keys.length - 1].t + 1.2; // 마지막 포즈 잠깐 유지
+
   // ---------- 마네킹 ----------
+  const COLORS = { me: 0x2f6bff, partner: 0xf0662e, highlight: 0xffd23f, outline: 0x07090e, skin: 0xe0b48f };
+  const OUTLINE = 0.016;
   let Y = null;
   class Fighter {
     constructor(scene, giColor, beltColor) {
       Y = Y || new THREE.Vector3(0, 1, 0);
       this.group = new THREE.Group();
       scene.add(this.group);
-      const gi = new THREE.MeshStandardMaterial({ color: giColor, roughness: 0.75 });
-      const skin = new THREE.MeshStandardMaterial({ color: 0xe0b48f, roughness: 0.6 });
-      const belt = new THREE.MeshStandardMaterial({ color: beltColor, roughness: 0.6 });
-      const cyl = r => new THREE.CylinderGeometry(r, r, 1, 14);
-      const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; this.group.add(m); return m; };
-      this.bones = [
-        ['p', 'neck', mk(cyl(0.13), gi)],
-        ['shL', 'shR', mk(cyl(0.075), gi)],
-        ['hipL', 'hipR', mk(cyl(0.1), gi)],
-        ['shL', 'elbL', mk(cyl(0.058), gi)], ['elbL', 'handL', mk(cyl(0.048), gi)],
-        ['shR', 'elbR', mk(cyl(0.058), gi)], ['elbR', 'handR', mk(cyl(0.048), gi)],
-        ['hipL', 'kneeL', mk(cyl(0.08), gi)], ['kneeL', 'footL', mk(cyl(0.062), gi)],
-        ['hipR', 'kneeR', mk(cyl(0.08), gi)], ['kneeR', 'footR', mk(cyl(0.062), gi)],
-        ['neck', 'head', mk(cyl(0.05), skin)],
-      ];
-      const sph = r => new THREE.SphereGeometry(r, 16, 12);
-      this.joints = [
-        ['head', mk(sph(0.11), skin)],
-        ['p', mk(sph(0.13), gi)], ['neck', mk(sph(0.13), gi)],
-        ['shL', mk(sph(0.075), gi)], ['shR', mk(sph(0.075), gi)],
-        ['elbL', mk(sph(0.058), gi)], ['elbR', mk(sph(0.058), gi)],
-        ['handL', mk(sph(0.055), skin)], ['handR', mk(sph(0.055), skin)],
-        ['hipL', mk(sph(0.1), gi)], ['hipR', mk(sph(0.1), gi)],
-        ['kneeL', mk(sph(0.08), gi)], ['kneeR', mk(sph(0.08), gi)],
-        ['footL', mk(sph(0.065), skin)], ['footR', mk(sph(0.065), skin)],
-      ];
-      this.belt = mk(new THREE.CylinderGeometry(0.142, 0.142, 0.06, 18), belt);
+      const std = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
+      this.mats = { gi: std(giColor), skin: std(COLORS.skin), belt: std(beltColor),
+        hi: new THREE.MeshStandardMaterial({ color: COLORS.highlight, emissive: 0x5a3c00, roughness: 0.5 }),
+        outline: new THREE.MeshBasicMaterial({ color: COLORS.outline, side: THREE.BackSide }) };
+      const add = (geo, mat, isOutline) => {
+        const m = new THREE.Mesh(geo, mat); m.castShadow = !isOutline; this.group.add(m); return m;
+      };
+      const cylG = r => new THREE.CylinderGeometry(r, r, 1, 14, 1, true);
+      const sphG = r => new THREE.SphereGeometry(r, 16, 12);
+      this.bones = SEGS.filter(s => s[0] !== s[1]).map(([a, b, r, limb]) => ({ a, b, limb, base: 'gi',
+        mesh: add(cylG(r), this.mats.gi), line: add(cylG(r + OUTLINE), this.mats.outline, true) }));
+      this.bones.push({ a: 'neck', b: 'head', limb: null, base: 'skin',
+        mesh: add(cylG(0.05), this.mats.skin), line: add(cylG(0.05 + OUTLINE), this.mats.outline, true) });
+      const LIMB_OF = { elbL: 'lh', handL: 'lh', elbR: 'rh', handR: 'rh', kneeL: 'lf', footL: 'lf', kneeR: 'rf', footR: 'rf' };
+      this.joints = Object.entries(JOINT_R).map(([k, r]) => {
+        const base = ['head', 'handL', 'handR', 'footL', 'footR'].includes(k) ? 'skin' : 'gi';
+        return { k, limb: LIMB_OF[k] || null, base, mesh: add(sphG(r), this.mats[base]), line: add(sphG(r + OUTLINE), this.mats.outline, true) };
+      });
+      this.belt = add(new THREE.CylinderGeometry(0.142, 0.142, 0.06, 18), this.mats.belt);
+      this.hi = new Set();
     }
     set visible(v) { this.group.visible = v; }
-    update(pose) {
-      const j = solve(pose);
+    get visible() { return this.group.visible; }
+    setHighlight(set) {
+      const same = set.size === this.hi.size && [...set].every(x => this.hi.has(x));
+      if (same) return;
+      this.hi = new Set(set);
+      [...this.bones, ...this.joints].forEach(p => { p.mesh.material = p.limb && this.hi.has(p.limb) ? this.mats.hi : this.mats[p.base]; });
+    }
+    setGhost(on) {
+      Object.values(this.mats).forEach(m => {
+        m.transparent = on; m.opacity = on ? (m === this.mats.outline ? 0.15 : 0.3) : 1; m.depthWrite = !on; m.needsUpdate = true;
+      });
+      this.group.traverse(o => { if (o.isMesh && o.material !== this.mats.outline) o.castShadow = !on; });
+      this.group.renderOrder = on ? 2 : 0;
+    }
+    update(j) {
       const tmp = new THREE.Vector3();
-      this.bones.forEach(([a, b, m]) => {
+      this.bones.forEach(({ a, b, mesh, line }) => {
         tmp.subVectors(j[b], j[a]);
         const len = tmp.length() || 0.001;
-        m.position.addVectors(j[a], j[b]).multiplyScalar(0.5);
-        m.scale.set(1, len, 1);
-        m.quaternion.setFromUnitVectors(Y, tmp.divideScalar(len));
+        tmp.divideScalar(len);
+        [mesh, line].forEach(m => {
+          m.position.addVectors(j[a], j[b]).multiplyScalar(0.5);
+          m.scale.set(1, len, 1);
+          m.quaternion.setFromUnitVectors(Y, tmp);
+        });
       });
-      this.joints.forEach(([k, m]) => m.position.copy(j[k]));
-      this.belt.position.copy(j.p).addScaledVector(j.up, 0.1);
-      this.belt.quaternion.setFromUnitVectors(Y, j.up);
+      this.joints.forEach(({ k, mesh, line }) => { mesh.position.copy(j[k]); line.position.copy(j[k]); });
+      const up = tmp.subVectors(j.neck, j.p).normalize();
+      this.belt.position.copy(j.p).addScaledVector(up, 0.1);
+      this.belt.quaternion.setFromUnitVectors(Y, up);
     }
   }
 
@@ -275,6 +420,7 @@ const BJJ3D = (() => {
     constructor(container, opts = {}) {
       this.container = container;
       this.speed = 1; this.time = 0; this.playing = true;
+      this.view = 'both'; this.ghost = false;
       this.onCaption = opts.onCaption || (() => {});
       this.onTime = opts.onTime || (() => {});
       const w = container.clientWidth || 320, h = Math.round(w * 0.75);
@@ -288,13 +434,10 @@ const BJJ3D = (() => {
       this.scene = new THREE.Scene();
       this.scene.background = new THREE.Color(0x1b2130);
       this.camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 50);
-      this.camera.position.set(2.1, 1.7, 2.3);
       this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
-      this.controls.target.set(0, 0.35, 0);
       this.controls.enableDamping = true;
       this.controls.maxPolarAngle = Math.PI * 0.49;
       this.controls.minDistance = 1.2; this.controls.maxDistance = 6;
-      this.controls.update();
 
       this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 0.75));
       const sun = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -304,15 +447,15 @@ const BJJ3D = (() => {
       this.scene.add(sun);
 
       const mat = new THREE.Mesh(new THREE.PlaneGeometry(4, 4),
-        new THREE.MeshStandardMaterial({ color: 0x2c5a8a, roughness: 0.95 }));
+        new THREE.MeshStandardMaterial({ color: 0x3a4a5e, roughness: 0.95 }));
       mat.rotation.x = -Math.PI / 2; mat.receiveShadow = true;
       this.scene.add(mat);
-      const grid = new THREE.GridHelper(4, 4, 0x6f9bc8, 0x6f9bc8);
-      grid.position.y = 0.002; grid.material.opacity = 0.35; grid.material.transparent = true;
+      const grid = new THREE.GridHelper(4, 4, 0x8094ad, 0x8094ad);
+      grid.position.y = 0.002; grid.material.opacity = 0.3; grid.material.transparent = true;
       this.scene.add(grid);
 
-      this.A = new Fighter(this.scene, 0x3b6fd8, opts.beltColor || 0xf1f1f1);
-      this.B = new Fighter(this.scene, 0xeeeeee, 0x222222);
+      this.A = new Fighter(this.scene, COLORS.me, opts.beltColor || 0xf1f1f1);
+      this.B = new Fighter(this.scene, COLORS.partner, 0x222222);
       this.setPreset(opts.preset || 'standing');
 
       this._last = performance.now();
@@ -334,25 +477,38 @@ const BJJ3D = (() => {
 
     setPreset(id) {
       this.preset = PRESETS[id] || PRESETS.standing;
-      this.keys = this.preset.keys;
-      this.duration = this.keys[this.keys.length - 1].t + 1.2; // 마지막 포즈 잠깐 유지
-      this.B.visible = !this.preset.solo;
+      this.duration = duration(this.preset);
+      this.time = 0; this._cap = -1;
+      this.resetCamera();
+      this.applyView();
+    }
+    resetCamera() {
       this.camera.position.set(...(this.preset.cam || [2.1, 1.7, 2.3]));
       this.controls.target.set(...(this.preset.target || [0, 0.35, 0]));
       this.controls.update();
-      this.time = 0; this._cap = -1;
+    }
+    // view: 'both' | 'me' | 'partner'
+    setView(view) { this.view = view; this.applyView(); }
+    setGhost(on) { this.ghost = on; this.applyView(); }
+    applyView() {
+      const solo = this.preset.solo;
+      this.A.visible = this.view !== 'partner' || solo;
+      this.B.visible = !solo && this.view !== 'me';
+      this.B.setGhost(this.ghost && this.view === 'both');
     }
     seek(fraction) { this.time = fraction * this.duration; }
 
     render() {
-      const keys = this.keys;
-      let k = 0;
-      while (k < keys.length - 1 && keys[k + 1].t <= this.time) k++;
-      const a = keys[k], b = keys[Math.min(k + 1, keys.length - 1)];
-      const u = b === a ? 0 : smooth(Math.min(1, (this.time - a.t) / (b.t - a.t)));
-      this.A.update(lerpPose(a.A, b.A, u));
-      if (!this.preset.solo) this.B.update(lerpPose(a.B, b.B, u));
-      if (k !== this._cap) { this._cap = k; this.onCaption(a.cap, k, keys.length); }
+      const { jA, jB, k } = sampleJoints(this.preset, this.time);
+      this.A.update(jA);
+      if (jB) this.B.update(jB);
+      const hi = this.preset.hi[Math.min(k, this.preset.hi.length - 1)];
+      this.A.setHighlight(hi);
+      if (k !== this._cap) {
+        this._cap = k;
+        const keys = this.preset.keys;
+        this.onCaption(keys[k].cap, k, keys.length, [...hi].map(x => LIMB_NAMES[x]));
+      }
       this.onTime(this.time / this.duration);
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
@@ -368,8 +524,20 @@ const BJJ3D = (() => {
     }
   }
 
+  // 겹침 진단: 충돌 처리 후에도 남은 최대 겹침(m)
+  function maxPenetration(jA, jB) {
+    if (!jB) return 0;
+    let worst = 0;
+    for (const sa of SEGS) for (const sb of SEGS) {
+      const r = closestSegSeg(jA[sa[0]], jA[sa[1]], jB[sb[0]], jB[sb[1]]);
+      worst = Math.max(worst, sa[2] + sb[2] - r.c1.distanceTo(r.c2));
+    }
+    return worst;
+  }
+
   const available = () => typeof THREE !== 'undefined' && THREE.OrbitControls;
   const presetList = () => Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name }));
 
-  return { Viewer, PRESETS, CATEGORY_DEFAULT, presetList, available, solve, lerpPose };
+  return { Viewer, PRESETS, CATEGORY_DEFAULT, COLORS, SEGS, presetList, available,
+    solve, lerpPose, sampleJoints, duration, maxPenetration, closestSegSeg };
 })();

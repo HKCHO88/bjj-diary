@@ -4,69 +4,75 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>3D 기술 미리보기</title>
+<link rel="stylesheet" href="css/style.css">
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; overflow-x: hidden; background: #11151f; color: #e8ecf4; font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
-  .wrap { max-width: 640px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 20px; margin: 4px 0 12px; }
-  .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
-  .chips button { flex: none; border: 1px solid #34405a; background: #1b2130; color: inherit; border-radius: 999px; padding: 8px 14px; font-size: 14px; }
-  .chips button.on { background: #3b6fd8; border-color: #3b6fd8; }
-  #stage { border-radius: 14px; overflow: hidden; margin-top: 8px; touch-action: none; }
-  #stage canvas { display: block; width: 100% !important; height: auto !important; }
-  .cap { margin: 12px 0 6px; font-size: 16px; min-height: 1.4em; }
-  .bar { display: flex; gap: 10px; align-items: center; }
-  .bar button { border: 0; background: #2a3348; color: inherit; border-radius: 10px; padding: 10px 14px; font-size: 15px; }
-  input[type=range] { flex: 1; min-width: 0; }
-  .hint { color: #8a94a6; font-size: 13px; margin-top: 10px; }
+  .chips { margin-bottom: 8px; }
   .err { background: #3a1d24; padding: 12px; border-radius: 10px; }
 </style>
 </head>
-<body>
-<div class="wrap">
-  <h1>3D 기술 미리보기</h1>
+<body style="padding-bottom:16px">
+<main>
+  <h2>3D 기술 미리보기</h2>
   <div class="chips" id="chips"></div>
-  <div id="stage"></div>
-  <div class="cap" id="cap"></div>
-  <div class="bar">
-    <button id="play">⏸</button>
-    <input type="range" id="seek" min="0" max="1000" value="0">
-    <button id="speed">1x</button>
+  <div class="card">
+    <div class="viewer" id="stage"></div>
+    <div class="viewer-cap" id="cap"></div>
+    <div class="viewer-bar">
+      <button class="btn sm" id="play">⏸</button>
+      <input type="range" id="seek" min="0" max="1000" value="0">
+      <button class="btn sm" id="speed">1x</button>
+    </div>
+    <div class="viewer-opts" id="opts">
+      <div class="seg" id="view"><button data-v="both" class="on">둘 다</button><button data-v="me">나만</button><button data-v="partner">상대만</button></div>
+      <label class="ghost"><input type="checkbox" id="ghost"> 상대 반투명</label>
+    </div>
+    <div class="viewer-legend"><span><i style="background:#2f6bff"></i>나</span><span><i style="background:#f0662e"></i>상대</span><span><i style="background:#ffd23f"></i>지금 움직이는 팔다리</span></div>
+    <p class="muted small">드래그로 돌려보기 · 핀치로 확대</p>
   </div>
-  <p class="hint">드래그로 회전, 두 손가락(휠)으로 확대/축소. 파랑 = 나, 흰색 = 상대.</p>
-</div>
+</main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="js/anim3d.js"></script>
 <script>
+  // URL 옵션: ?p=armbar&t=0.5(해당 지점에서 정지)&view=me|partner|both&ghost=1
+  const q = new URLSearchParams(location.search);
   const stage = document.getElementById('stage');
   if (!BJJ3D.available()) {
     stage.innerHTML = '<div class="err">3D 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</div>';
   } else {
     const seek = document.getElementById('seek');
+    const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     let dragging = false;
     const viewer = new BJJ3D.Viewer(stage, {
-      preset: new URLSearchParams(location.search).get('p') || 'armbar',
-      onCaption: (c, i, n) => document.getElementById('cap').textContent = `${i + 1}/${n} · ${c}`,
+      preset: q.get('p') || 'armbar',
+      onCaption: (c, i, n, hi) => document.getElementById('cap').innerHTML =
+        `${i + 1}/${n} · ${esc(c)}${hi.length ? ` <span class="hi-tag">${esc(hi.join(' · '))}</span>` : ''}`,
       onTime: f => { if (!dragging) seek.value = Math.round(f * 1000); },
     });
+    const viewSeg = document.getElementById('view'), ghost = document.getElementById('ghost');
+    const setView = v => { viewer.setView(v); viewSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
+    viewSeg.onclick = e => { const b = e.target.closest('button'); if (b) setView(b.dataset.v); };
+    ghost.onchange = () => viewer.setGhost(ghost.checked);
+    const syncSolo = () => { document.getElementById('opts').hidden = !!viewer.preset.solo; };
+
     const chips = document.getElementById('chips');
+    const mark = () => chips.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', BJJ3D.PRESETS[b.dataset.id] === viewer.preset));
     BJJ3D.presetList().forEach(p => {
-      const b = document.createElement('button');
-      b.textContent = p.name; b.dataset.id = p.id;
-      b.onclick = () => { viewer.setPreset(p.id); viewer.playing = true; document.getElementById('play').textContent = '⏸'; mark(); };
+      const b = document.createElement('span');
+      b.className = 'chip'; b.textContent = p.name; b.dataset.id = p.id;
+      b.onclick = () => { viewer.setPreset(p.id); viewer.playing = true; document.getElementById('play').textContent = '⏸'; mark(); syncSolo(); };
       chips.appendChild(b);
     });
-    const mark = () => chips.querySelectorAll('button').forEach(b => b.classList.toggle('on', BJJ3D.PRESETS[b.dataset.id] === viewer.preset));
-    mark();
+    mark(); syncSolo();
     document.getElementById('play').onclick = e => { viewer.playing = !viewer.playing; e.target.textContent = viewer.playing ? '⏸' : '▶'; };
     const speeds = [0.5, 1, 1.5];
     document.getElementById('speed').onclick = e => { viewer.speed = speeds[(speeds.indexOf(viewer.speed) + 1) % 3]; e.target.textContent = viewer.speed + 'x'; };
     seek.addEventListener('input', () => { dragging = true; viewer.seek(seek.value / 1000); });
     seek.addEventListener('change', () => { dragging = false; });
-    // ?t=0.5 처럼 주면 해당 지점에서 멈춘 화면을 보여준다
-    const t = new URLSearchParams(location.search).get('t');
-    if (t !== null) { viewer.seek(Number(t)); viewer.playing = false; document.getElementById('play').textContent = '▶'; }
+
+    if (q.get('view')) setView(q.get('view'));
+    if (q.get('ghost') === '1') { ghost.checked = true; viewer.setGhost(true); }
+    if (q.get('t') !== null) { viewer.seek(Number(q.get('t'))); viewer.playing = false; document.getElementById('play').textContent = '▶'; }
     window.viewer = viewer;
   }
 </script>
