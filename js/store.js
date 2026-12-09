@@ -103,7 +103,14 @@ const Store = (() => {
   function newReview(learnedDate) {
     return { due: addDays(learnedDate || today(), 1), interval: 0, ease: 2.5, reps: 0, history: [] };
   }
+  const stamp = () => new Date().toISOString(); // 노션 동기화: 앱에서 마지막으로 고친 시각
+  function ignoreNotion(pageIds) {
+    if (!pageIds.length) return;
+    state.notion = state.notion || {};
+    state.notion.ignore = [...new Set([...(state.notion.ignore || []), ...pageIds])];
+  }
   function saveTechnique(t) {
+    t.updatedAt = stamp();
     if (!t.id) {
       t.id = uid();
       t.createdAt = today();
@@ -117,6 +124,9 @@ const Store = (() => {
     return t;
   }
   function deleteTechnique(id) {
+    // 노션 페이지는 남아 있으므로, 다음 동기화 때 다시 가져오지 않게 기억해 둠
+    const t = getTechnique(id);
+    if (t && t.notion && t.notion.id) ignoreNotion([t.notion.id]);
     state.techniques = state.techniques.filter(t => t.id !== id);
     state.sessions.forEach(s => { s.techniqueIds = (s.techniqueIds || []).filter(x => x !== id); });
     save();
@@ -138,8 +148,10 @@ const Store = (() => {
     const n = schedule(t.review, rating);
     Object.assign(t.review, n, { due: addDays(today(), n.interval) });
     t.review.history.push({ date: today(), rating });
+    const before = t.mastery;
     if (rating === 'easy') t.mastery = Math.min(5, (t.mastery || 1) + 1);
     if (rating === 'again') t.mastery = Math.max(1, (t.mastery || 1) - 1);
+    if (t.mastery !== before) t.updatedAt = stamp();
     save();
   }
   const dueTechniques = () => state.techniques.filter(t => t.review.due <= today())
@@ -147,12 +159,18 @@ const Store = (() => {
 
   // ---------- 출석/일기 ----------
   function saveSession(s) {
+    s.updatedAt = stamp();
     if (!s.id) { s.id = uid(); state.sessions.push(s); }
-    else { const i = state.sessions.findIndex(x => x.id === s.id); state.sessions[i] = s; }
+    else { const i = state.sessions.findIndex(x => x.id === s.id); state.sessions[i] = Object.assign(state.sessions[i], s); } // 노션 연결 정보 유지
     state.sessions.sort((a, b) => a.date.localeCompare(b.date));
     save();
   }
-  function deleteSession(id) { state.sessions = state.sessions.filter(s => s.id !== id); save(); }
+  function deleteSession(id) {
+    const s = state.sessions.find(x => x.id === id);
+    // 일기만 있던 노션 페이지("… 수련 일기")는 다시 가져오지 않게 기억 (기술 페이지는 기술 노트로 남음)
+    if (s && s.notionPages) ignoreNotion(Object.keys(s.notionPages).filter(pid => !state.techniques.some(t => t.notion && t.notion.id === pid)));
+    state.sessions = state.sessions.filter(x => x.id !== id); save();
+  }
 
   // ---------- 벨트 ----------
   function addBelt(b) { b.id = uid(); state.belts.push(b); state.belts.sort((a, c) => a.date.localeCompare(c.date)); save(); }

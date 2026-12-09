@@ -1,0 +1,14 @@
+name = "bjj-diary-notion"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# 노션 "나의 주짓수 데이터베이스" ID (데이터베이스 링크의 /p/ 뒤 32자리)
+DATABASE_ID = "3c0b414c3203809a9c65de6ee404e39b"
+# 이 주소에서 연 앱만 서버를 쓸 수 있음
+ALLOWED_ORIGINS = "https://hkcho88.github.io,http://localhost:8000"
+
+# 비밀값은 여기에 쓰지 않는다:
+#   NOTION_TOKEN  노션 연결 토큰 (Cloudflare 대시보드에서 직접 입력)
+#   APP_KEY       앱 동기화 비밀번호

@@ -137,7 +137,7 @@
       return `<div><i class="${cls}"></i>${DOW[S.parse(d).getDay()]}</div>`;
     }).join('');
 
-    const recent = st.sessions.filter(s => s.status === 'attended' && (s.diary || (s.techniqueIds || []).length)).slice(-3).reverse();
+    const recent = st.sessions.filter(s => s.status === 'attended' && (NotionSync.fullDiary(s) || (s.techniqueIds || []).length)).slice(-3).reverse();
 
     return `
       <div class="card">
@@ -186,7 +186,7 @@
       <div class="spread"><b>${fmtDate(s.date)}</b><div class="row">${s.slot ? `<span class="muted small">${esc(s.slot)}</span>` : ''}${status}</div></div>
       ${techs.length ? `<div class="row wrap" style="margin-top:8px">${techs.map(t => `<span class="chip">${esc(t.name)}</span>`).join('')}</div>` : ''}
       ${s.status === 'missed' && s.missedReason ? `<div class="muted small" style="margin-top:6px">사유: ${esc(s.missedReason)}</div>` : ''}
-      ${s.diary ? `<div class="pre" style="margin-top:8px">${esc(s.diary)}</div>` : ''}
+      ${NotionSync.fullDiary(s) ? `<div class="pre" style="margin-top:8px">${esc(NotionSync.fullDiary(s))}</div>` : ''}
       ${s.status === 'attended' ? `<div class="muted small" style="margin-top:6px">컨디션 ${COND[s.condition || 3]} · 스파링 ${s.rounds || 0}라운드</div>` : ''}
     </div>`;
   }
@@ -277,7 +277,9 @@
         </div>
       </div>
       <div class="field" id="f-missed"><label>못 간 이유</label><input id="f-reason" value="${esc(s.missedReason)}" placeholder="예: 야근, 부상"></div>
-      <div class="field"><label>오늘의 일기 · 느낀 점</label><textarea id="f-diary" placeholder="스파링에서 잘 된 점, 막혔던 점, 다음에 시도할 것…">${esc(s.diary)}</textarea></div>
+      ${NotionSync.diaryParts(s).length ? `<div class="field"><label>노션에서 온 일기</label><div class="pre card" style="margin:0;max-height:220px;overflow:auto">${esc(NotionSync.diaryParts(s).join('\n\n'))}</div>
+        <div class="muted small" style="margin-top:4px">이 부분은 노션에서 고쳐 주세요. 아래에 쓰면 다음 동기화 때 노션에 새 페이지로 올라가요.</div></div>` : ''}
+      <div class="field"><label>${NotionSync.diaryParts(s).length ? '덧붙일 일기' : '오늘의 일기 · 느낀 점'}</label><textarea id="f-diary" placeholder="스파링에서 잘 된 점, 막혔던 점, 다음에 시도할 것…">${esc(s.diary)}</textarea></div>
       <button class="btn primary block" id="f-save">저장</button>
       ${s.id ? '<div style="height:8px"></div><button class="btn danger block" id="f-del">이 기록 삭제</button>' : ''}`;
 
@@ -393,6 +395,7 @@
       <div class="card"><h3 style="margin-top:0">🥋 상세 움직임</h3><div id="steps-box">${stepsHTML(t)}</div></div>
       ${t.keyPoints ? `<div class="card"><h3 style="margin-top:0">💡 꼭 기억할 것</h3><div class="pre">${esc(t.keyPoints)}</div></div>` : ''}
       ${t.mistakes ? `<div class="card"><h3 style="margin-top:0">⚠️ 자주 하는 실수</h3><div class="pre">${esc(t.mistakes)}</div></div>` : ''}
+      ${NotionSync.isLinked(t) && t.notion.url ? `<a class="btn block" href="${esc(t.notion.url)}" target="_blank" rel="noopener" style="margin-bottom:12px">📝 노션에서 보기 · 고치기</a>` : ''}
       ${t.video ? `<div class="card"><h3 style="margin-top:0">🎬 참고 영상</h3><a href="${esc(t.video)}" target="_blank" rel="noopener">${esc(t.video)}</a></div>` : ''}
       <div class="card"><h3 style="margin-top:0">🔁 복습</h3>
         <div class="grid3">
@@ -637,16 +640,18 @@
   function openTechForm(t) {
     const isNew = !t.id;
     t = Object.assign({ name: '', category: 'guard', position: '', steps: [], keyPoints: '', mistakes: '', video: '', anim: '', mastery: 1, learnedDate: S.today() }, t);
+    const lock = NotionSync.isLinked(t) ? 'readonly style="opacity:.6"' : '';
     const html = `
-      <div class="field"><label>기술 이름</label><input id="t-name" value="${esc(t.name)}" placeholder="예: 클로즈드 가드 암바"></div>
+      ${lock ? `<div class="card small" style="margin-top:0">📝 이 기술은 노션과 연결돼 있어요. 이름 · 움직임 · 기억할 것 · 실수는 <a href="${esc(t.notion.url || '#')}" target="_blank" rel="noopener">노션에서</a> 고쳐 주세요. 숙련도 · 날짜 · 영상 링크는 여기서 고쳐도 노션에 반영돼요.</div>` : ''}
+      <div class="field"><label>기술 이름</label><input id="t-name" value="${esc(t.name)}" placeholder="예: 클로즈드 가드 암바" ${lock}></div>
       <div class="grid2">
         <div class="field"><label>분류</label><select id="t-cat">${S.CATEGORIES.map(c => `<option value="${c.id}" ${c.id === t.category ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
         <div class="field"><label>포지션</label><input id="t-pos" list="poslist" value="${esc(t.position)}" placeholder="예: 클로즈드 가드">
           <datalist id="poslist">${S.POSITIONS.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
       </div>
-      <div class="field"><label>상세 움직임 (한 줄에 한 단계)</label><textarea id="t-steps" rows="5" placeholder="1. 상대 소매를 잡는다&#10;2. 발을 골반에 댄다&#10;3. …">${esc((t.steps || []).join('\n'))}</textarea></div>
-      <div class="field"><label>꼭 기억할 것</label><textarea id="t-key" placeholder="디테일, 관장님 팁">${esc(t.keyPoints)}</textarea></div>
-      <div class="field"><label>자주 하는 실수</label><textarea id="t-mis" style="min-height:70px">${esc(t.mistakes)}</textarea></div>
+      <div class="field"><label>상세 움직임 (한 줄에 한 단계)</label><textarea id="t-steps" rows="5" ${lock} placeholder="1. 상대 소매를 잡는다&#10;2. 발을 골반에 댄다&#10;3. …">${esc((t.steps || []).join('\n'))}</textarea></div>
+      <div class="field"><label>꼭 기억할 것</label><textarea id="t-key" ${lock} placeholder="디테일, 관장님 팁">${esc(t.keyPoints)}</textarea></div>
+      <div class="field"><label>자주 하는 실수</label><textarea id="t-mis" ${lock} style="min-height:70px">${esc(t.mistakes)}</textarea></div>
       <div class="field"><label>3D 동작</label><select id="t-anim">
         ${BJJ3D.presetList().map(p => `<option value="${p.id}" ${p.id === t.anim ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
         <div class="muted small" style="margin-top:4px">가장 비슷한 흐름을 골라 주세요. 분류를 바꾸면 자동으로 추천돼요.</div></div>
@@ -798,6 +803,9 @@
           <div class="progress"><i style="width:${l.pct}%"></i></div></div>`).join('')}
         <p class="muted small" style="margin-bottom:0">필수 기술을 "배움 / 스파링에서 사용"으로 체크하면 현재 수준을 진단해요.</p>
       </div>
+
+      <h2>노션 동기화</h2>
+      ${notionCardHTML()}
 
       <h2>데이터</h2>
       <div class="card">
@@ -995,5 +1003,49 @@
       <p class="muted small">아이폰은 홈 화면에 추가한 앱으로 쓰면 저장 공간이 더 안정적이에요. 홈 화면 앱과 Safari 탭은 저장소가 서로 달라서, 한쪽에 저장한 기록·영상은 다른 쪽에 보이지 않아요.</p>`;
   };
 
+  // ---------- 노션 동기화 ----------
+  function notionCardHTML() {
+    const c = NotionSync.config(), last = (S.state.notion || {}).lastSync;
+    if (!c) return `<div class="card"><p class="muted small" style="margin-top:0">노션 "나의 주짓수 데이터베이스"와 기록을 주고받아요. 연결 코드가 있으면 연결할 수 있어요.</p>
+      <button class="btn block" data-act="notionSetup">🔗 노션 연결하기</button></div>`;
+    return `<div class="card">
+      <div class="spread"><span class="small">마지막 동기화</span><span class="muted small" id="notion-last">${last ? new Date(last).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '아직 안 함'}</span></div>
+      <div style="height:8px"></div>
+      <button class="btn primary block" data-act="notionSync" id="notion-btn">🔄 지금 동기화</button>
+      <p class="muted small" style="margin-bottom:0">앱을 열 때도 자동으로 동기화해요. 기술 본문과 일기는 노션에서 고치고, 숙련도 · 날짜 · 영상 링크 · 컨디션 · 라운드 · 부는 어느 쪽에서 고쳐도 돼요. 복습 기록 · 연습 영상 · 벨트는 이 기기에만 있어요.</p>
+      <div style="height:8px"></div><button class="btn sm" data-act="notionOff">연결 해제</button></div>`;
+  }
+  actions.notionSetup = () => {
+    openModal('노션 연결', `
+      <div class="field"><label>연결 코드</label><textarea id="n-code" rows="3" placeholder="https://….workers.dev|비밀번호" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+        <div class="muted small" style="margin-top:4px">컴퓨터에서 복사한 연결 코드를 그대로 붙여넣으세요. 이 코드는 노션 일기를 여는 열쇠라 다른 사람에게 보내지 마세요.</div></div>
+      <button class="btn primary block" id="n-save">연결하고 동기화</button>`, root => {
+      $('#n-save', root).onclick = () => {
+        const m = $('#n-code', root).value.trim().match(/^(https:\/\/\S+?)\s*\|\s*(\S+)$/);
+        if (!m) return alert('연결 코드 모양이 달라요. "https://…|비밀번호" 한 줄을 그대로 붙여넣어 주세요.');
+        NotionSync.setConfig({ url: m[1], key: m[2] }); closeModal(); runNotionSync(false);
+      };
+    });
+  };
+  actions.notionOff = () => {
+    if (!confirm('이 기기에서 노션 연결을 해제할까요? 기록은 그대로 남아요.')) return;
+    NotionSync.setConfig(null); render();
+  };
+  actions.notionSync = () => runNotionSync(false);
+  async function runNotionSync(quiet) {
+    if (!NotionSync.config() || NotionSync.running) return;
+    const btn = () => $('#notion-btn');
+    try {
+      const r = await NotionSync.sync(msg => { if (btn()) { btn().disabled = true; btn().textContent = msg; } });
+      const parts = [r.added && `새 기록 ${r.added}`, r.pulled && `노션에서 바뀐 것 ${r.pulled}`, r.created && `노션에 새로 올림 ${r.created}`, r.pushed && `노션에 반영 ${r.pushed}`].filter(Boolean);
+      if (!quiet || parts.length) toast(parts.length ? '동기화: ' + parts.join(', ') : '동기화 완료 (바뀐 것 없음)');
+      if ($('#modal').hidden) render();
+    } catch (e) {
+      if (!quiet) alert('동기화 실패: ' + e.message);
+      if (btn()) { btn().disabled = false; btn().textContent = '🔄 지금 동기화'; }
+    }
+  }
+
   render();
+  if (NotionSync.config() && navigator.onLine) runNotionSync(true);
 })();
