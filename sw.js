@@ -1,5 +1,5 @@
 // 오프라인 캐시: 앱 파일과 CDN 라이브러리를 저장해 두고, 네트워크가 되면 최신 파일로 갱신
-const CACHE = 'bjj-diary-v4';
+const CACHE = 'bjj-diary-v5';
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/store.js', 'js/anim3d.js', 'js/videos.js', 'js/notion.js', 'js/app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
   'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',

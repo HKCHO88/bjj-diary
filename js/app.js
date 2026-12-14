@@ -134,7 +134,7 @@
       const d = S.addDays(mon, i);
       const ss = st.sessions.filter(s => s.date === d);
       const cls = ss.some(s => s.status === 'attended') ? 'attended' : ss.some(s => s.status === 'missed') ? 'missed' : '';
-      return `<div><i class="${cls}"></i>${DOW[S.parse(d).getDay()]}</div>`;
+      return `<div data-act="day" data-date="${d}"><i class="${cls}"></i>${DOW[S.parse(d).getDay()]}</div>`;
     }).join('');
 
     const recent = st.sessions.filter(s => s.status === 'attended' && (NotionSync.fullDiary(s) || (s.techniqueIds || []).length)).slice(-3).reverse();
@@ -152,7 +152,7 @@
         <div class="stat"><b>${power}</b><span>종합 능력치</span></div>
       </div>
       <h2>이번 주</h2>
-      <div class="card"><div class="week">${week}</div></div>
+      <div class="card"><div class="week">${week}</div><div class="muted small" style="margin-top:8px;text-align:center">요일을 누르면 바로 출석 체크</div></div>
       <div class="grid2">
         <button class="btn primary" data-act="newSession" data-date="${S.today()}">✍️ 오늘 기록하기</button>
         <button class="btn" data-act="goReview">🔁 복습 ${due.length}개</button>
@@ -240,11 +240,44 @@
   actions.month = d => go('log', { month: d.m });
   actions.day = d => {
     const ss = S.state.sessions.filter(s => s.date === d.date);
-    if (!ss.length) return openSessionForm({ date: d.date });
+    if (!ss.length) return openQuickCheck(d.date);
     openModal(fmtDate(d.date), ss.map(sessionCard).join('') +
       `<button class="btn block" data-act="newSession" data-date="${d.date}">＋ 이 날 기록 추가 (다른 부)</button>`);
   };
   actions.newSession = d => openSessionForm({ date: d.date || S.today() });
+
+  // 빠른 출석 체크: 기술이나 일기 없이 한 번에 출석·결석·휴식만 기록
+  function openQuickCheck(date) {
+    const slots = [...S.state.profile.classSlots, '오픈매트'];
+    const html = `
+      <div class="muted small" style="margin-bottom:8px">✅ 출석 — 간 시간을 누르면 바로 저장돼요</div>
+      <div class="grid2" id="q-slots">
+        ${slots.map(x => `<button class="btn" data-slot="${esc(x)}">${esc(x)}</button>`).join('')}
+        <button class="btn" data-slot="">시간 선택 안 함</button>
+      </div>
+      <div class="grid2" style="margin-top:14px">
+        <button class="btn" id="q-missed">❌ 결석</button>
+        <button class="btn" id="q-rest">😴 휴식</button>
+      </div>
+      <div style="height:14px"></div>
+      <button class="btn primary block" id="q-full">✍️ 기술 · 일기까지 자세히 기록</button>`;
+    openModal(fmtDate(date), html, root => {
+      const quick = (status, slot) => {
+        S.saveSession({ date, status, slot: slot || '', techniqueIds: [], rounds: 0, condition: 3, diary: '', missedReason: '' });
+        if (status === 'attended') markStart(date);
+        closeModal(); toast(status === 'attended' ? '출석 체크했어요 ✅' : status === 'missed' ? '결석으로 기록했어요' : '휴식으로 기록했어요'); render();
+      };
+      $('#q-slots', root).onclick = e => { const b = e.target.closest('button'); if (b) quick('attended', b.dataset.slot); };
+      $('#q-missed', root).onclick = () => quick('missed');
+      $('#q-rest', root).onclick = () => quick('rest');
+      $('#q-full', root).onclick = () => { closeModal(); openSessionForm({ date }); };
+    });
+  }
+  // 첫 출석일이 수련 시작일보다 빠르면 시작일을 당김
+  function markStart(date) {
+    const p = S.state.profile;
+    if (!p.startDate || date < p.startDate) { p.startDate = date; S.save(); }
+  }
   actions.editSession = d => openSessionForm(S.state.sessions.find(s => s.id === d.id));
 
   function openSessionForm(s) {
@@ -313,7 +346,7 @@
           techniqueIds: status === 'attended' ? [...picked] : [],
           rounds: Number($('#f-rounds', root).value) || 0, condition: Number($('#f-cond', root).value) || 3,
           diary: $('#f-diary', root).value.trim(), missedReason: status === 'missed' ? $('#f-reason', root).value.trim() : '' });
-        if (!S.state.profile.startDate || date < S.state.profile.startDate) { if (status === 'attended') { S.state.profile.startDate = S.state.profile.startDate && S.state.profile.startDate < date ? S.state.profile.startDate : date; S.save(); } }
+        if (status === 'attended') markStart(date);
         closeModal(); toast('저장했어요'); render();
       };
       const del = $('#f-del', root);
