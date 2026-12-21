@@ -253,12 +253,14 @@ const NotionSync = (() => {
       }
       const localNewer = t && t.updatedAt && (!t.notion.synced || t.updatedAt > t.notion.synced) && t.updatedAt > p.edited;
       if (!t) {
-        t = { id: Store.uid(), name: x.name, category: x.cat, position: '', anim: BJJ3D.CATEGORY_DEFAULT[x.cat] || 'standing',
+        t = { id: Store.uid(), name: x.name, category: x.cat, position: '', anim: BJJ3D.guessAnim(x.name, x.cat),
           mastery: MASTERY_IN[sel(pr[P.mastery])] || 1, learnedDate: date, createdAt: date, video: urlOf(pr[P.video]),
           review: { due: Store.addDays(date, 1), interval: 0, ease: 2.5, reps: 0, history: [] } };
         st.techniques.push(t); techByPage.set(p.id, t); res.added++;
       } else res.pulled++;
       Object.assign(t, { name: x.name, steps: x.steps, keyPoints: x.keyPoints, mistakes: x.mistakes });
+      // 기본 동작 그대로면 이름에 맞는 3D 동작으로 (직접 고른 동작은 유지)
+      if (!t.anim || t.anim === BJJ3D.CATEGORY_DEFAULT[t.category]) t.anim = BJJ3D.guessAnim(t.name, t.category);
       if (!localNewer) {
         const opt = sel(pr[P.mastery]);
         if (opt && MASTERY_IN[opt] && !sameMastery(opt, t.mastery || 1)) t.mastery = MASTERY_IN[opt];

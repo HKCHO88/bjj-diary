@@ -338,7 +338,7 @@
         const newName = $('#f-newtech', root).value.trim();
         if (status === 'attended' && newName) {
           const t = S.saveTechnique({ name: newName, category: $('#f-newcat', root).value, position: '', steps: [], keyPoints: '', mistakes: '',
-            video: '', anim: BJJ3D.CATEGORY_DEFAULT[$('#f-newcat', root).value] || 'standing', mastery: 1, learnedDate: date });
+            video: '', anim: BJJ3D.guessAnim(newName, $('#f-newcat', root).value), mastery: 1, learnedDate: date });
           picked.add(t.id);
         }
         S.saveSession({ id: s.id, date, status,
@@ -413,7 +413,7 @@
     const sessions = S.state.sessions.filter(s => (s.techniqueIds || []).includes(t.id));
     const hist = t.review.history || [];
     const RL = { again: '다시', hard: '어려움', good: '좋음', easy: '쉬움' };
-    if (detailTab === '3d') onMount(() => mountViewer(document, 'v-main', t.anim || BJJ3D.CATEGORY_DEFAULT[t.category]));
+    if (detailTab === '3d') onMount(() => mountViewer(document, 'v-main', t.anim || BJJ3D.guessAnim(t.name, t.category)));
     else onMount(() => mountClips(t));
     onMount(() => { Videos.listByTech(t.id).then(l => { const c = $('#vid-count'); if (c) c.textContent = l.length ? l.length : ''; }).catch(() => {}); });
     return `
@@ -695,7 +695,7 @@
       <div class="field"><label>참고 영상 링크 (선택)</label><input id="t-video" type="url" value="${esc(t.video)}" placeholder="https://youtube.com/…"></div>
       <button class="btn primary block" id="t-save">저장</button>`;
     openModal(isNew ? '새 기술 기록' : '기술 수정', html, root => {
-      if (!t.anim) $('#t-anim', root).value = BJJ3D.CATEGORY_DEFAULT[t.category];
+      if (!t.anim) $('#t-anim', root).value = BJJ3D.guessAnim(t.name, t.category);
       let animTouched = !!t.anim && !isNew;
       $('#t-anim', root).onchange = () => { animTouched = true; };
       $('#t-cat', root).onchange = e => { if (!animTouched) $('#t-anim', root).value = BJJ3D.CATEGORY_DEFAULT[e.target.value]; };
@@ -755,7 +755,7 @@
     if (!t) { route.i++; return viewReviewCard(); }
     const pct = Math.round(i / queue.length * 100);
     const iv = r => { const n = S.previewInterval(t, r); return n <= 1 ? '1일' : n < 30 ? n + '일' : Math.round(n / 30) + '달'; };
-    if (route.revealed) onMount(() => mountViewer(document, 'v-rev', t.anim || BJJ3D.CATEGORY_DEFAULT[t.category]));
+    if (route.revealed) onMount(() => mountViewer(document, 'v-rev', t.anim || BJJ3D.guessAnim(t.name, t.category)));
     return `
       <div class="spread small muted" style="margin-bottom:6px"><span>${i + 1} / ${queue.length}</span><button class="btn sm" data-act="goReviewHome">그만하기</button></div>
       <div class="progress"><i style="width:${pct}%"></i></div>
